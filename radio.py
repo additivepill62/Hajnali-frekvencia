@@ -9,9 +9,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -22,6 +24,8 @@ IDOZONA = ZoneInfo("Europe/Budapest")
 SZUNET = 0.7      # csend két szakasz között (mp)
 ZENE_ELOTTE = 4.0  # ennyi zene szól, mielőtt a DJ megszólal
 ZENE_UTANA = 6.0
+HANG_NAPOK = 7       # ennyi napig tölthető le a hanganyag
+SZOVEG_NAPOK = 14    # ennyi napig tölthető le a szöveg
 
 KATEGORIAK = {"belfold": "Belföld", "kulfold": "Külföld", "tech": "Tech", "finance": "Finance"}
 CIMEK = {"nyito": "Jó reggelt", "idojaras": "Időjárás", **KATEGORIAK, "zaro": "Elköszönés"}
@@ -289,7 +293,68 @@ def hang_keszites(szakaszok: list, cfg: dict, cel: Path) -> float:
     return round(teljes, 2)
 
 
-# ---------- 4. Weboldal ----------
+# ---------- 4. Archívum ----------
+# Minden futás teljesen új oldalt tesz ki. A még érvényes régi adásokat az élő oldalról
+# hozzuk át, a lejártakat nem, így azok maguktól eltűnnek.
+
+def oldal_cime() -> str:
+    """Az élő GitHub Pages oldal címe, vagy üres, ha nem GitHubon futunk."""
+    if "GITHUB_REPOSITORY" not in os.environ:
+        return ""
+    tulaj, repo = os.environ["GITHUB_REPOSITORY"].lower().split("/")
+    alap = f"https://{tulaj}.github.io/"
+    return alap if repo == f"{tulaj}.github.io" else alap + os.environ["GITHUB_REPOSITORY"].split("/")[1] + "/"
+
+
+def letolt_ha_van(url: str):
+    """A fájl tartalma, vagy None, ha nem létezik. Más hibánál újrapróbál, majd kivételt dob."""
+    for proba in range(3):
+        try:
+            return letolt(url)
+        except urllib.error.HTTPError as hiba:
+            if hiba.code == 404:
+                return None
+            if proba == 2:
+                raise
+        except OSError:
+            if proba == 2:
+                raise
+        time.sleep(3)
+
+
+def archivum_athozasa(alap: str, cel: Path, ma: date) -> list:
+    """Letölti a még meg nem szűnt adásokat a cel mappába, és visszaadja a listájukat."""
+    cel.mkdir(parents=True, exist_ok=True)
+    lista = letolt_ha_van(f"{alap}archiv/lista.json?t={int(time.time())}") if alap else None
+    maradt = []
+    for a in json.loads(lista) if lista else []:
+        nap = date.fromisoformat(a["datum"])
+        kor = (ma - nap).days
+        if not 1 <= kor < SZOVEG_NAPOK:  # a mai napot az új adás váltja le
+            continue
+        szoveg = letolt_ha_van(f"{alap}archiv/{nap}.txt")
+        if szoveg is None:
+            continue
+        (cel / f"{nap}.txt").write_bytes(szoveg)
+        hang = letolt_ha_van(f"{alap}archiv/{nap}.mp3") if a["hang"] and kor < HANG_NAPOK else None
+        if hang:
+            (cel / f"{nap}.mp3").write_bytes(hang)
+        maradt.append({"datum": str(nap), "hossz": a["hossz"], "hang": bool(hang)})
+    print(f"Archívum: {len(maradt)} korábbi adás, ebből {sum(a['hang'] for a in maradt)} hanggal")
+    return maradt
+
+
+def adas_szovege(adas: dict) -> str:
+    """A letölthető szövegfájl tartalma."""
+    sorok = [f"{adas['ado']}, {adas['datum']}", ""]
+    for sz in adas["szakaszok"]:
+        sorok += [sz["cim"].upper(), sz["szoveg"]]
+        sorok += [f"- {f['cim']} ({f['forras']}): {f['link']}" for f in sz["forrasok"]]
+        sorok.append("")
+    return "\n".join(sorok)
+
+
+# ---------- 5. Weboldal ----------
 
 def main() -> None:
     cfg = json.loads((GYOKER / "config.json").read_text("utf-8"))
@@ -297,16 +362,18 @@ def main() -> None:
     hirek = hirek_gyujtese(cfg, most)
     if not hirek:
         sys.exit("Egyetlen hír sem jött le, nem csinálok adást. A legutóbbi marad kint.")
-    szakaszok, szerzo = szoveg_irasa(cfg, hirek, idojaras(cfg), most)
-
-    site = GYOKER / "site"
+    site, ma = GYOKER / "site", most.date().isoformat()
     shutil.rmtree(site, ignore_errors=True)
     shutil.copytree(GYOKER / "web", site)
-    teljes = hang_keszites(szakaszok, cfg, site / "adas.mp3")
+    # Az AI előtt fut: ha az élő oldal nem elérhető, itt megállunk, és nem vész el az archívum.
+    archiv = archivum_athozasa(oldal_cime(), site / "archiv", most.date())
+
+    szakaszok, szerzo = szoveg_irasa(cfg, hirek, idojaras(cfg), most)
+    teljes = hang_keszites(szakaszok, cfg, site / "archiv" / f"{ma}.mp3")
 
     szerint = {h["id"]: h for h in hirek}
     adas = {
-        "ado": cfg["ado_neve"], "dj": cfg["dj_neve"], "datum": most.date().isoformat(),
+        "ado": cfg["ado_neve"], "dj": cfg["dj_neve"], "datum": ma, "hang": f"archiv/{ma}.mp3",
         "keszult": most.isoformat(timespec="minutes"), "szerzo": szerzo, "hossz": teljes,
         "szakaszok": [{
             "cim": CIMEK[sz["tipus"]], "kezdet": sz["kezdet"], "szoveg": sz["szoveg"],
@@ -314,6 +381,9 @@ def main() -> None:
         } for sz in szakaszok],
     }
     (site / "adas.json").write_text(json.dumps(adas, ensure_ascii=False, indent=1), "utf-8")
+    (site / "archiv" / f"{ma}.txt").write_text(adas_szovege(adas), "utf-8")
+    archiv = [{"datum": ma, "hossz": teljes, "hang": True}] + archiv
+    (site / "archiv/lista.json").write_text(json.dumps(archiv), "utf-8")
     print(f"Kész: {teljes:.0f} mp, {len(szakaszok)} szakasz, szövegíró: {szerzo}")
 
 
