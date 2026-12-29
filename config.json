@@ -1,0 +1,12 @@
+{
+  "ado_neve": "Hajnali Frekvencia",
+  "dj_neve": "Neon Néró",
+  "varos": "Budapest",
+  "szelesseg": 47.4979,
+  "hosszusag": 19.0402,
+  "tts_hang": "hu-HU-TamasNeural",
+  "tts_tempo": "+6%",
+  "copilot_modell": "auto",
+  "hirek_kategoriankent": 5,
+  "rss": ["https://telex.hu/rss", "https://hvg.hu/rss"]
+}
