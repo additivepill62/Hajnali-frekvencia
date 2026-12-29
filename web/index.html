@@ -42,6 +42,13 @@ section p{color:#c9d7da;margin-top:.2rem}
 ul{list-style:none;padding:0;margin-top:.5rem}
 li a{display:block;padding:.55rem 0;color:var(--vilagos);text-underline-offset:.2em;text-decoration-color:var(--halvany)}
 li small{color:var(--halvany);font-size:.9rem}
+#archiv{border-top:1px solid var(--vonal);padding:1.6rem 0 1.4rem}
+#archiv h2{font:700 1.7rem/1.1 Cim,sans-serif}
+#archiv p{color:var(--halvany);font-size:.95rem;margin:.3rem 0 .6rem}
+#archiv li{display:flex;align-items:center;gap:.6rem;min-height:3.25rem}
+#archiv li span{flex:1}
+#archiv li a{padding:.5rem .8rem;border:1px solid var(--vonal);border-radius:.4rem;text-decoration:none;font-size:1rem}
+#archiv li a:active{background:var(--panel)}
 footer{border-top:1px solid var(--vonal);padding-top:1rem;color:var(--halvany);font-size:.95rem}
 </style>
 </head>
@@ -54,6 +61,7 @@ footer{border-top:1px solid var(--vonal);padding-top:1rem;color:var(--halvany);f
     <input id="csuszka" type="range" min="0" value="0" step="1" aria-label="Ugrás az adásban"></div>
   <button id="gomb" disabled>Lejátszás</button>
   <div id="szakaszok"></div>
+  <div id="archiv" hidden><h2>Letöltés</h2><p>A hang 1 hétig, a szöveg 2 hétig marad elérhető.</p><ul id="lista"></ul></div>
   <footer id="lab"></footer>
   <audio id="hang" preload="metadata"></audio>
 </main>
@@ -83,7 +91,7 @@ async function betolt() {
   if (adas && !hang.paused) return;          // hallgatás közben nem cserélünk adást
   adas = uj; blokkok = [];
   document.title = $('ado').textContent = adas.ado;
-  hang.src = 'adas.mp3?v=' + encodeURIComponent(adas.keszult);
+  hang.src = adas.hang + '?v=' + encodeURIComponent(adas.keszult);
   $('csuszka').max = adas.hossz;
   $('gomb').disabled = false;
   $('skala').querySelectorAll('i').forEach(i => i.remove());
@@ -103,11 +111,29 @@ async function betolt() {
     : 'A szöveget AI írta a linkelt cikkek alapján, tévedhet. ') + 'A hang gépi.';
   if ('mediaSession' in navigator) navigator.mediaSession.metadata = new MediaMetadata({
     title: 'Reggeli adás', artist: adas.dj, album: adas.ado, artwork: [{ src: 'ikon-512.png', sizes: '512x512' }] });
-  kora(); frissit();
+  kora(); frissit(); archivum();
+}
+const napnev = d => new Date(d + 'T12:00').toLocaleDateString('hu-HU', { month: 'long', day: 'numeric', weekday: 'long' });
+async function archivum() {
+  const v = await fetch('archiv/lista.json', { cache: 'no-store' }).catch(() => null);
+  if (!v || !v.ok) return;
+  const letoltes = (nap, tipus, felirat) => {
+    const a = elem('a', felirat), nev = nap + '.' + tipus;
+    a.href = 'archiv/' + nev; a.download = 'hajnali-frekvencia-' + nev;
+    a.setAttribute('aria-label', felirat + ' letöltése, ' + napnev(nap));
+    return a;
+  };
+  $('lista').replaceChildren(...(await v.json()).map(a => {
+    const li = elem('li'); li.append(elem('span', napnev(a.datum)));
+    if (a.hang) li.append(letoltes(a.datum, 'mp3', 'Hang'));
+    li.append(letoltes(a.datum, 'txt', 'Szöveg'));
+    return li;
+  }));
+  $('archiv').hidden = false;
 }
 function kora() {
   const ma = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Budapest' }).format();
-  const nap = new Date(adas.datum + 'T12:00').toLocaleDateString('hu-HU', { month: 'long', day: 'numeric', weekday: 'long' });
+  const nap = napnev(adas.datum);
   $('datum').textContent = nap + ', ' + adas.keszult.slice(11, 16) + '-kor készült';
   $('regi').hidden = adas.datum === ma;
   $('regi').textContent = 'Ez egy korábbi adás, a mai még nem készült el.';

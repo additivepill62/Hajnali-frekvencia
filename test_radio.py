@@ -73,3 +73,53 @@ def test_rossz_valasznal_tartalek(monkeypatch, rossz):
     szakaszok, szerzo = radio.szoveg_irasa(CFG, HIREK, None, MOST)
     assert szerzo == "tartalek"
     assert [s["tipus"] for s in szakaszok] == ["nyito", "belfold", "tech", "zaro"]
+
+
+# ---------- Archívum ----------
+
+MA = MOST.date()
+
+
+def elo_oldal(monkeypatch, korok, hiba=None):
+    """Hamis élő oldal, amin a megadott napokkal korábbi adások vannak hanggal."""
+    fajlok = {"lista.json": json.dumps(
+        [{"datum": str(MA - timedelta(days=k)), "hossz": 180, "hang": True} for k in korok]).encode()}
+    for k in korok:
+        fajlok[f"{MA - timedelta(days=k)}.txt"] = b"szoveg"
+        fajlok[f"{MA - timedelta(days=k)}.mp3"] = b"hang"
+
+    def letolt(url):
+        nev = url.split("/archiv/")[1].split("?")[0]
+        if hiba or nev not in fajlok:
+            raise radio.urllib.error.HTTPError(url, hiba or 404, "", {}, None)
+        return fajlok[nev]
+    monkeypatch.setattr(radio, "letolt", letolt)
+    monkeypatch.setattr(radio.time, "sleep", lambda mp: None)
+
+
+def test_lejart_adasok_eltunnek(monkeypatch, tmp_path):
+    elo_oldal(monkeypatch, [0, 1, 6, 7, 13, 14, 30])
+    lista = radio.archivum_athozasa("https://a/", tmp_path, MA)
+    assert [((MA - radio.date.fromisoformat(a["datum"])).days, a["hang"]) for a in lista] == [
+        (1, True), (6, True), (7, False), (13, False)]
+    assert len(list(tmp_path.glob("*.mp3"))) == 2
+    assert len(list(tmp_path.glob("*.txt"))) == 4
+
+
+def test_elso_futaskor_ures(monkeypatch, tmp_path):
+    monkeypatch.setattr(radio, "letolt", lambda url: (_ for _ in ()).throw(
+        radio.urllib.error.HTTPError(url, 404, "", {}, None)))
+    assert radio.archivum_athozasa("https://a/", tmp_path, MA) == []
+
+
+def test_szerverhibanal_megall_es_nem_torli_az_archivumot(monkeypatch, tmp_path):
+    elo_oldal(monkeypatch, [1], hiba=503)
+    with pytest.raises(radio.urllib.error.HTTPError):
+        radio.archivum_athozasa("https://a/", tmp_path, MA)
+
+
+@pytest.mark.parametrize("repo,cim", [("Dani/Radio", "https://dani.github.io/Radio/"),
+                                      ("Dani/dani.github.io", "https://dani.github.io/")])
+def test_oldal_cime(monkeypatch, repo, cim):
+    monkeypatch.setenv("GITHUB_REPOSITORY", repo)
+    assert radio.oldal_cime() == cim

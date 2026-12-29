@@ -34,6 +34,12 @@ Havi 200 kredittel napi 6 alatt fér bele. Ha több, válts API-ra:
 Az `edge-tts` nem hivatalos kliens a Microsoft hangjaihoz, ezért bármikor eltörhet.
 Olyankor a `felolvas()` függvényt kell másik TTS-re cserélni.
 
+## Archívum
+
+Az oldal alján minden adás letölthető: a hang 7, a szöveg 14 napig. A törlés a napi futáskor történik.
+Naponta egy adás marad meg, egy aznapi újrafuttatás felülírja az aznapit.
+Az időket a `radio.py` elején a `HANG_NAPOK` és a `SZOVEG_NAPOK` állítja.
+
 ## Testreszabás
 
 `config.json`: város, DJ neve, hang (`hu-HU-NoemiNeural` a női), hírforrások.
